@@ -6,19 +6,37 @@ The AMPS binder includes several error-handling mechanisms to deal with message 
 
 ### Message Conversion Errors
 
-When a consumed AMPS message cannot be converted to a Spring `Message`, the binder catches the following exceptions:
+The binder walks the whole exception cause chain, because Spring Integration and Spring Cloud Function wrap and unwrap conversion errors before they reach the binder. A failure caused by the message content itself, where retrying the same bytes can never succeed, is a conversion error:
 
-- **`MessageConversionException`** — Thrown when the payload cannot be converted to the expected type.
-- **`ClassCastException`** — Specifically handles a known Spring Cloud Function issue where `byte[]` payloads cause `[B cannot be cast to...` errors.
+- **`MessageConversionException`** — thrown when the payload cannot be converted to the expected type.
+- **`ClassCastException`** — `[B cannot be cast to...`, when Spring Cloud Function passes the raw `byte[]` payload to the function (e.g. non-JSON content type with a POJO input).
+- **Jackson `StreamReadException`** — malformed JSON.
+- **Jackson `MismatchedInputException`** — the value can't be assigned to the input type: wrong types, unknown properties (`FAIL_ON_UNKNOWN_PROPERTIES`), invalid nulls, invalid type ids.
+- **Jackson `StreamConstraintsException`** — Jackson read constraints such as nesting depth, number or string length.
 
-In both cases, the binder:
+Both Jackson 3 (`tools.jackson`) and Jackson 2 (`com.fasterxml.jackson`) exceptions are recognized.
+
+By default (`skipConversionErrors: true`) the binder:
 
 1. **Logs** the error (including the original AMPS message data for debugging).
 2. **Acknowledges** the message to the AMPS server to prevent redelivery.
 3. **Continues** processing subsequent messages.
 
 !!! info "Poison Pill Prevention"
-This behavior prevents a single malformed message from blocking the consumer. The message is effectively skipped after logging.
+This behavior prevents a single malformed message from blocking the consumer. The message is effectively skipped after logging. If a mapper setting rejects valid messages, tune the mapper — the error log tells which setting.
+
+!!! warning "Known limitation"
+A Jackson input exception thrown by the function's own code (e.g. its own `readValue` call) can't be told apart from an input conversion failure, so that message is skipped too.
+
+### Other Processing Errors
+
+Any other failure — business exceptions thrown by the function, Jackson configuration errors such as `InvalidDefinitionException` that would fail every message, output serialization errors, exceptions thrown by the input type's constructor or setters, Spring Cloud Function's JSON collection size limit (`Collection size exceeds the limit of ...`, tune `spring.cloud.function.json.max-collection-size`) — and conversion errors when `skipConversionErrors` is `false`:
+
+1. **Logs** the error (including the original AMPS message data).
+2. **Does not acknowledge** the message, so AMPS redelivers it after the queue `LeasePeriod` expires.
+
+!!! warning "Redelivery requires a queue"
+Only AMPS queues redeliver unacknowledged messages. With a plain subscription or SOW query, the message is not redelivered. With a small `MaxPerSubscriptionBacklog`, an unacknowledged message blocks the subscription until it succeeds.
 
 ### Custom Error Handling
 
@@ -78,7 +96,8 @@ Exceptions during `publishFlush()` and `flushAcks()` are **silently swallowed** 
 
 | Layer      | Error Type                 | Handling                        |
 | ---------- | -------------------------- | ------------------------------- |
-| Consumer   | Message conversion failure | Log, ACK, skip                  |
+| Consumer   | Message conversion failure | Log, ACK, skip (configurable)   |
+| Consumer   | Other processing error     | Log, no ACK, queue redelivers   |
 | Consumer   | Application error          | Spring error channel            |
 | Producer   | Publish failure            | `MessagingException` propagated |
 | Connection | Server unavailable         | HA Client auto-reconnect        |

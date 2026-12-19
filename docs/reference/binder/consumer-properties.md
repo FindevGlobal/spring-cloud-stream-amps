@@ -159,6 +159,13 @@ spring.cloud.stream.amps.bindings:
       ackTimeout: 5s
 ```
 
+### `skipConversionErrors`
+
+- **Type:** `boolean`
+- **Default:** `true`
+
+When a message's content can't be converted to the function input (malformed JSON, type mismatch, unknown property, Jackson read constraints), the binder logs the error and acknowledges the message so it doesn't block the queue. Set to `false` to leave such messages unacknowledged so AMPS redelivers them after the queue lease expires. See [Error Handling](../error-handling.md).
+
 ---
 
 ## Heartbeat

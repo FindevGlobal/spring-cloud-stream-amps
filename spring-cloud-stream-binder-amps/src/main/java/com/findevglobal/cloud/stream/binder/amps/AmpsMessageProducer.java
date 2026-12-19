@@ -20,6 +20,8 @@ import org.springframework.messaging.support.MessageBuilder;
 
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
@@ -33,6 +35,19 @@ import static org.springframework.util.StringUtils.hasLength;
  * AMPS messages producer
  */
 public class AmpsMessageProducer extends MessageProducerSupport {
+
+    /**
+     * Jackson exceptions caused by the input content: malformed JSON, values that can't be assigned to the target
+     * type (including unknown properties and invalid nulls) and read constraint violations
+     */
+    private static final Set<String> JACKSON_INPUT_EXCEPTION_CLASS_NAMES = Set.of(
+            "tools.jackson.core.exc.StreamReadException",
+            "tools.jackson.core.exc.StreamConstraintsException",
+            "tools.jackson.databind.exc.MismatchedInputException",
+            "com.fasterxml.jackson.core.exc.StreamReadException",
+            "com.fasterxml.jackson.core.exc.StreamConstraintsException",
+            "com.fasterxml.jackson.databind.exc.MismatchedInputException"
+    );
 
     private final AtomicReference<AmpsConnection[]> clients = new AtomicReference<>();
     private final AmpsConnectionFactory ampsConnectionFactory;
@@ -81,12 +96,19 @@ public class AmpsMessageProducer extends MessageProducerSupport {
                 }
                 sendMessage(messageBuilder.build());
             } catch (Exception e) {
-                // Skip messages couldn't be converted
-                if (isMessageConversionException(e)) {
-                    logger.error(e, "Failed to parse message: " + e.getMessage() + ", message: " + message.getData());
-                } else {
-                    throw e;
+                if (!isContentConversionFailure(e)) {
+                    logger.error(e, "Failed to process message, it is not acknowledged and will be redelivered "
+                            + "after the AMPS queue lease expires: " + e.getMessage() + ", message: " + message.getData());
+                    return;
                 }
+                if (!properties.getExtension().isSkipConversionErrors()) {
+                    logger.error(e, "Failed to convert message, it is not acknowledged since skipConversionErrors "
+                            + "is disabled and will be redelivered after the AMPS queue lease expires: "
+                            + e.getMessage() + ", message: " + message.getData());
+                    return;
+                }
+                logger.error(e, "Failed to convert message, skipping it: " + e.getMessage()
+                        + ", message: " + message.getData());
             }
             try {
                 message.ack();
@@ -137,20 +159,43 @@ public class AmpsMessageProducer extends MessageProducerSupport {
         }
     }
 
-    private boolean isMessageConversionException(Exception e) {
-        if (e instanceof MessageConversionException) {
-            return true;
+    /**
+     * Detects anywhere in the cause chain (Spring Integration wraps and unwraps exceptions before they reach the
+     * binder) a failure caused by the message content itself, so retrying the same bytes can never succeed.
+     * Configuration errors (e.g. Jackson {@code InvalidDefinitionException}, the Spring Cloud Function
+     * {@code spring.cloud.function.json.max-collection-size} limit), output serialization errors and business
+     * exceptions are not matched, so such messages are redelivered once the configuration or code is fixed.
+     * <br>
+     * Jackson exceptions are matched by class name to support both Jackson 3 and Jackson 2 (custom converters)
+     * without a hard dependency.
+     */
+    static boolean isContentConversionFailure(Throwable e) {
+        Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Throwable t = e; t != null && visited.add(t); t = t.getCause()) {
+            if (t instanceof MessageConversionException || isJacksonInputException(t)) {
+                return true;
+            }
+            String message = t.getMessage();
+            if (message == null) {
+                continue;
+            }
+            /*
+             * Spring Cloud Function (https://github.com/spring-cloud/spring-cloud-function/issues/901)
+             * suppresses conversion errors of non-JSON content-type input and propagates the raw bytes array
+             * as a function argument, which causes ClassCastException
+             */
+            if (t instanceof ClassCastException && message.contains("[B cannot be cast to")) {
+                return true;
+            }
         }
-        /*
-         * According to this discussion: https://github.com/spring-cloud/spring-cloud-function/issues/901
-         * Spring Cloud Function suppresses all the exceptions and tries to propagate the raw bytes array
-         * as a function argument which causes ClassCastException
-         */
-        if (e instanceof MessagingException
-                && e.getCause() instanceof ClassCastException
-                && e.getCause().getMessage() != null
-                && e.getCause().getMessage().contains("[B cannot be cast to")) {
-            return true;
+        return false;
+    }
+
+    private static boolean isJacksonInputException(Throwable t) {
+        for (Class<?> c = t.getClass(); c != null; c = c.getSuperclass()) {
+            if (JACKSON_INPUT_EXCEPTION_CLASS_NAMES.contains(c.getName())) {
+                return true;
+            }
         }
         return false;
     }

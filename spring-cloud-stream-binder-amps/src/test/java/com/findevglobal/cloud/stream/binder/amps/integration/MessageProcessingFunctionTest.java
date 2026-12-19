@@ -10,6 +10,7 @@ import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.time.Duration;
+import java.util.UUID;
 
 import static org.awaitility.Awaitility.await;
 
@@ -36,11 +37,23 @@ public class MessageProcessingFunctionTest extends BaseDockerIntegrationTest {
 
     @Test
     public void ackBadMessages() {
-        String json = "{\"user\":{\"id\":\"test\"}}";
+        // Root /id is required by the /topic2 SOW key; the unknown "user" property fails with FAIL_ON_UNKNOWN_PROPERTIES
+        String json = "{\"id\":\"" + UUID.randomUUID() + "\",\"user\":{\"id\":\"test\"}}";
+        assertBadMessageSkipped(json);
+    }
+
+    @Test
+    public void ackTypeMismatchMessages() {
+        // Root /id is required by the /topic2 SOW key; "message" must be a String, not an object
+        String json = "{\"id\":\"" + UUID.randomUUID() + "\",\"message\":{\"nested\":1}}";
+        assertBadMessageSkipped(json);
+    }
+
+    private void assertBadMessageSkipped(String badJson) {
         Dto dto = Dto.dto("test");
         streamBridge.send(
                 "output2",
-                MessageBuilder.withPayload(json).build()
+                MessageBuilder.withPayload(badJson).build()
         );
         streamBridge.send(
                 "output2",
@@ -48,8 +61,8 @@ public class MessageProcessingFunctionTest extends BaseDockerIntegrationTest {
         );
         await()
                 .atMost(Duration.ofSeconds(10))
-                .untilAsserted(() -> Assertions.assertTrue(
-                        Inputs.INPUT.contains(dto)
-                ));
+                .untilAsserted(() -> {
+                    Assertions.assertTrue(Inputs.INPUT.contains(dto));
+                });
     }
 }
