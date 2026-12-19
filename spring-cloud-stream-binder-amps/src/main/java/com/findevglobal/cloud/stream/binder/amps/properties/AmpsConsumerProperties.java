@@ -24,6 +24,7 @@ public class AmpsConsumerProperties {
     private Integer maxBacklog;
     private Integer batchSize;
     private String bookmarkProviderBeanName;
+    private boolean skipConversionErrors = true;
 
     public enum BookmarkType {
         DEFAULT(null),
@@ -332,5 +333,23 @@ public class AmpsConsumerProperties {
      */
     public void setBookmarkProviderBeanName(String bookmarkProviderBeanName) {
         this.bookmarkProviderBeanName = bookmarkProviderBeanName;
+    }
+
+    /**
+     * Whether a message whose content can't be converted to the function input (malformed JSON, type mismatch,
+     * Jackson read constraints) is logged and acknowledged (skipped) instead of being left unacknowledged for redelivery
+     * @return skipConversionErrors flag, {@code true} by default
+     */
+    public boolean isSkipConversionErrors() {
+        return skipConversionErrors;
+    }
+
+    /**
+     * Sets whether a message whose content can't be converted to the function input is logged and acknowledged
+     * (skipped) instead of being left unacknowledged for redelivery
+     * @param skipConversionErrors
+     */
+    public void setSkipConversionErrors(boolean skipConversionErrors) {
+        this.skipConversionErrors = skipConversionErrors;
     }
 }

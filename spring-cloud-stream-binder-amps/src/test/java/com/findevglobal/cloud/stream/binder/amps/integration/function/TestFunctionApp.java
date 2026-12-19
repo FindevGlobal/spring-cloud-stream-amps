@@ -5,9 +5,11 @@ import com.findevglobal.cloud.stream.binder.amps.integration.Inputs;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
+import org.springframework.cloud.function.json.JacksonMapper;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -20,8 +22,11 @@ public class TestFunctionApp {
     }
 
     @Bean
-    public JsonMapperBuilderCustomizer jsonCustomizer() {
-        return builder -> builder.enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+    public org.springframework.cloud.function.json.JacksonMapper functionJsonMapper(JsonMapper bootMapper) {
+        var strict = bootMapper.rebuild()
+                .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .build();
+        return new JacksonMapper(strict);
     }
 
     @Bean

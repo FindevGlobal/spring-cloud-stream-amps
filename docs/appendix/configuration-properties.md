@@ -51,6 +51,7 @@ This appendix provides a comprehensive flat reference of all configuration prope
 | `maxBacklog`               | `Integer`      | `null`    | Max outstanding messages when consuming from a queue.                                        |
 | `batchSize`                | `Integer`      | `null`    | SOW query batch size.                                                                        |
 | `bookmarkProviderBeanName` | `String`       | `null`    | Bean name of custom `BookmarkProvider`. Overrides `bookmarkType`.                            |
+| `skipConversionErrors`     | `boolean`      | `true`    | Log and ACK (skip) messages whose content can't be converted; `false` leaves them unacked.   |
 
 ---
 
